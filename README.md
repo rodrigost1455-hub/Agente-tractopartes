@@ -1,72 +1,70 @@
-# 🤖 Agente de Ventas IA — Tractopartes
+# 🚛 Tractopartes API
 
-Agente autónomo de ventas para WhatsApp y Web. Consulta inventario, genera cotizaciones y registra ventas en tiempo real.
+Sistema backend para gestión de ventas e inventario de refacciones para tractocamiones.
+Construido con FastAPI + PostgreSQL. Diseñado para escalar con un **agente de IA** en WhatsApp y Web.
 
 ---
 
-## 🏗️ Arquitectura Completa
+## 🏗️ Arquitectura del Sistema
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                        CLIENTES                                     │
-│   WhatsApp (Twilio/Meta)          Chat Web (WebSocket)              │
-└──────────┬────────────────────────────────────┬─────────────────────┘
-           │ POST /whatsapp/webhook              │ wss://.../chat/ws
-           ▼                                     ▼
+│                         CLIENTES FINALES                            │
+│         WhatsApp Bot          │         Panel Web / App             │
+└──────────────┬────────────────┴──────────────┬──────────────────────┘
+               │                               │
+               ▼                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                    AGENTE DE VENTAS IA                              │
-│                                                                     │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │               LangChain + GPT-4o-mini                       │   │
-│  │                                                             │   │
-│  │  System Prompt (personalidad vendedor)                      │   │
-│  │  Memoria por sesión (recuerda la conversación)              │   │
-│  │  Tools (funciones que puede llamar)                         │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                                                                     │
-│  TOOLS DISPONIBLES:                                                 │
-│  • tool_buscar_producto       → GET /productos?buscar=              │
-│  • tool_historial_cliente     → GET /clientes/{id}/historial        │
-│  • tool_generar_cotizacion    → POST /cotizaciones                  │
-│  • tool_confirmar_venta       → POST /cotizaciones/{id}/convertir   │
-│  • tool_buscar_cliente        → GET /clientes?buscar={telefono}     │
-│  • tool_sugerir_productos     → GET /analytics/productos-juntos     │
+│                     AGENTE DE IA (Fase 2)                           │
+│   LangChain / OpenAI   │   Memoria de cliente   │   Tool calls      │
 └──────────────────────────────────┬──────────────────────────────────┘
-                                   │ HTTP + JWT
+                                   │ HTTP (JWT)
                                    ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│              TRACTOPARTES API (tu backend en Railway)               │
-│                  FastAPI + PostgreSQL                               │
+│                      TRACTOPARTES API                               │
+│                     FastAPI  •  Python                              │
+│                                                                     │
+│  /productos   /clientes   /ventas   /cotizaciones   /analytics      │
+└──────────────────────────────────┬──────────────────────────────────┘
+                                   │ SQLAlchemy ORM
+                                   ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                   PostgreSQL (Railway)                              │
+│  clientes │ productos │ ventas │ detalles │ cotizaciones │ agente   │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 🔄 Flujo de Ventas del Agente
+## 🗄️ Diagrama de Base de Datos
 
 ```
-Cliente escribe mensaje
-        │
-        ▼
-¿Está registrado?
-   │         │
-  SÍ         NO
-   │         └─→ Pedir nombre y registrar
-   │
-   ▼
-Cargar historial
-(qué compra normalmente)
-        │
-        ▼
-¿Qué necesita?
-   │
-   ├─→ Consulta de producto → Buscar en inventario → Responder disponibilidad/precio
-   │
-   ├─→ Quiere precio → Generar cotización → Enviar total formal
-   │
-   ├─→ Confirma compra → Registrar venta → Descontar stock → Confirmación
-   │
-   └─→ Sugerir productos complementarios (cross-selling)
+CLIENTES ──────────────────────────────────────────────────────┐
+│ id, nombre, empresa, telefono, email, ciudad                  │
+│ canal_preferido, preferencias (JSON)                          │
+│ ultimo_contacto, fecha_registro                               │
+└──┬──────────────────────────────────────────┐                 │
+   │ 1:N                                      │ 1:N             │
+   ▼                                          ▼                 │
+VENTAS                                   COTIZACIONES ──────────┘
+│ id, cliente_id, total, estado          │ id, cliente_id, total, estado
+│ creado_por, cotizacion_origen_id       │ generada_por, fecha_vencimiento
+└────────────┬───────────────────        └──────────────┬──────────────
+             │ 1:N                                      │ 1:N
+             ▼                                          ▼
+    DETALLES_VENTA                          DETALLES_COTIZACION
+    │ venta_id, producto_id                 │ cotizacion_id, producto_id
+    │ cantidad, precio_unitario             │ cantidad, precio
+    └──────────┬──────────                  └─────────────┬────────────
+               │ N:1                                      │ N:1
+               └─────────────────┬────────────────────────┘
+                                  ▼
+                             PRODUCTOS
+                             │ id, nombre, sku, marca
+                             │ categoria, precio, costo
+                             │ stock, stock_minimo
+                             │ ubicacion_bodega, modelo_compatible
+                             │ tags (JSON), publicado_ml
 ```
 
 ---
@@ -74,206 +72,308 @@ Cargar historial
 ## 📁 Estructura del Proyecto
 
 ```
-agente-tractopartes/
-├── main.py                          ← Punto de entrada FastAPI
+tractopartes/
+├── app/
+│   ├── main.py                  ← Punto de entrada FastAPI
+│   ├── core/
+│   │   ├── database.py          ← Conexión PostgreSQL
+│   │   └── security.py          ← JWT + autenticación
+│   ├── models/
+│   │   └── models.py            ← Modelos SQLAlchemy (tablas)
+│   ├── schemas/
+│   │   └── schemas.py           ← Schemas Pydantic (validación)
+│   ├── routers/
+│   │   ├── auth.py              ← Login / token
+│   │   ├── productos.py         ← CRUD inventario
+│   │   ├── clientes.py          ← CRUD clientes + historial
+│   │   ├── ventas.py            ← Registro de ventas
+│   │   ├── cotizaciones.py      ← Generación de cotizaciones
+│   │   └── analytics.py         ← Reportes e inteligencia de negocio
+│   └── services/                ← (Fase 2) lógica del agente IA
+├── scripts/
+│   └── schema.sql               ← SQL puro para PostgreSQL
 ├── requirements.txt
-├── .env.example
-├── agent/
-│   └── agente.py                    ← Lógica principal del agente + memoria
-├── tools/
-│   ├── api_client.py                ← Conexión con la API de Tractopartes
-│   └── agent_tools.py               ← Tools de LangChain
-├── whatsapp/
-│   └── whatsapp_webhook.py          ← Webhook Twilio + Meta API
-└── webchat/
-    └── webchat.py                   ← WebSocket + widget HTML
+├── railway.toml
+├── Procfile
+└── .env.example
 ```
 
 ---
 
-## 🚀 Despliegue en Railway (Servicio Separado)
+## 📋 Endpoints de la API
 
-### Paso 1 — Crear nuevo servicio en Railway
+### 🔐 Autenticación
+| Método | Endpoint       | Descripción              |
+|--------|---------------|--------------------------|
+| POST   | /auth/login   | Obtener token JWT        |
+| GET    | /auth/me      | Info del usuario actual  |
 
-1. En tu proyecto Railway → **"+ New"** → **"GitHub Repo"**
-2. Sube este código a un repo nuevo (ej: `tractopartes-agente`)
-3. Railway detecta Python automáticamente
+### 📦 Productos
+| Método | Endpoint                    | Descripción                        |
+|--------|----------------------------|------------------------------------|
+| GET    | /productos                  | Listar con filtros (búsqueda, cat) |
+| GET    | /productos/{id}             | Detalle completo                   |
+| GET    | /productos/sku/{sku}        | Búsqueda rápida por SKU            |
+| POST   | /productos                  | Crear producto                     |
+| PATCH  | /productos/{id}             | Actualizar campos                  |
+| PATCH  | /productos/{id}/stock       | Ajustar inventario                 |
+| DELETE | /productos/{id}             | Desactivar producto                |
 
-### Paso 2 — Variables de entorno en Railway
+### 👥 Clientes
+| Método | Endpoint                       | Descripción                  |
+|--------|-------------------------------|------------------------------|
+| GET    | /clientes                      | Listar con estadísticas       |
+| GET    | /clientes/{id}                 | Detalle con totales           |
+| GET    | /clientes/{id}/historial       | Historial de compras          |
+| POST   | /clientes                      | Registrar cliente             |
+| PATCH  | /clientes/{id}                 | Actualizar datos              |
+
+### 💰 Ventas
+| Método | Endpoint                        | Descripción                       |
+|--------|--------------------------------|-----------------------------------|
+| GET    | /ventas                         | Listar ventas con filtros         |
+| GET    | /ventas/{id}                    | Detalle de venta                  |
+| POST   | /ventas                         | Registrar venta (descuenta stock) |
+| PATCH  | /ventas/{id}/estado             | Cambiar estado                    |
+
+### 📄 Cotizaciones
+| Método | Endpoint                                  | Descripción                    |
+|--------|-----------------------------------------|--------------------------------|
+| GET    | /cotizaciones                             | Listar cotizaciones            |
+| GET    | /cotizaciones/{id}                        | Detalle                        |
+| POST   | /cotizaciones                             | Generar cotización             |
+| PATCH  | /cotizaciones/{id}/estado                 | Cambiar estado                 |
+| POST   | /cotizaciones/{id}/convertir-venta        | Convertir a venta real         |
+
+### 📊 Analytics
+| Método | Endpoint                                  | Descripción                          |
+|--------|------------------------------------------|--------------------------------------|
+| GET    | /analytics/top-productos                  | Más vendidos (por período)           |
+| GET    | /analytics/top-clientes                   | Clientes que más compran             |
+| GET    | /analytics/inventario/resumen             | Estado del inventario                |
+| GET    | /analytics/inventario/rotacion            | Qué productos rotan más rápido       |
+| GET    | /analytics/productos-juntos               | Cross-selling: qué se vende junto    |
+| GET    | /analytics/ventas/por-mes                 | Tendencia mensual de ventas          |
+| GET    | /analytics/clientes/sin-compras-recientes | Clientes inactivos (para contactar)  |
+
+---
+
+## 🚀 Despliegue en Railway — Paso a Paso
+
+### Paso 1: Preparar el repositorio
+
+```bash
+# En tu computadora, abrir terminal
+cd tractopartes
+git init
+git add .
+git commit -m "Initial commit: Tractopartes API"
+```
+
+### Paso 2: Subir a GitHub
+
+```bash
+# Crear repositorio en github.com, luego:
+git remote add origin https://github.com/tu-usuario/tractopartes-api.git
+git push -u origin main
+```
+
+### Paso 3: Crear proyecto en Railway
+
+1. Ir a [railway.app](https://railway.app) → Crear cuenta
+2. Click **"New Project"** → **"Deploy from GitHub repo"**
+3. Seleccionar tu repositorio `tractopartes-api`
+4. Railway detectará automáticamente que es Python/FastAPI
+
+### Paso 4: Agregar PostgreSQL
+
+1. En tu proyecto Railway, click **"+ New"** → **"Database"** → **"PostgreSQL"**
+2. Railway crea la base de datos y agrega automáticamente `DATABASE_URL`
+
+### Paso 5: Configurar variables de entorno
+
+En Railway → tu servicio → **"Variables"**, agregar:
 
 ```
-TRACTOPARTES_API_URL  = https://tractopartes-production.up.railway.app
-TRACTOPARTES_USER     = agente_ia
-TRACTOPARTES_PASS     = agente123
-OPENAI_API_KEY        = sk-...
+SECRET_KEY=genera-uno-con: python -c "import secrets; print(secrets.token_hex(32))"
+ADMIN_PASSWORD=tu-password-seguro
+VENDEDOR_PASSWORD=otro-password
+AGENTE_IA_PASSWORD=password-para-el-agente
+ALLOWED_ORIGINS=https://tu-frontend.com
 ```
 
-### Paso 3 — Procfile
+### Paso 6: Desplegar
 
+Railway desplegará automáticamente. En el panel verás los logs en tiempo real.
+
+Tu API estará disponible en: `https://tu-proyecto.railway.app`
+
+Documentación interactiva: `https://tu-proyecto.railway.app/docs`
+
+---
+
+## 💻 Desarrollo Local
+
+```bash
+# 1. Clonar y entrar al proyecto
+cd tractopartes
+
+# 2. Crear entorno virtual
+python -m venv venv
+source venv/bin/activate   # Mac/Linux
+# venv\Scripts\activate    # Windows
+
+# 3. Instalar dependencias
+pip install -r requirements.txt
+
+# 4. Configurar variables de entorno
+cp .env.example .env
+# Editar .env con tus datos de PostgreSQL local
+
+# 5. Iniciar servidor de desarrollo
+uvicorn app.main:app --reload --port 8000
+
+# API disponible en: http://localhost:8000
+# Documentación:    http://localhost:8000/docs
 ```
-web: uvicorn main:app --host 0.0.0.0 --port $PORT
+
+### Usando el schema SQL directamente (alternativa)
+
+```bash
+# Si prefieres crear las tablas con SQL puro:
+psql -h localhost -U postgres -d tractopartes -f scripts/schema.sql
 ```
 
 ---
 
-## 📱 Configurar WhatsApp con Twilio (Opción más fácil)
+## 🔑 Cómo usar la API
 
-### Paso 1 — Crear cuenta Twilio
-1. Ir a [twilio.com](https://twilio.com) → crear cuenta gratis
-2. Ir a **Messaging** → **Try WhatsApp**
-3. Te dan un número sandbox para pruebas: `+1 415 523 8886`
+### 1. Obtener token
+```bash
+curl -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "admin123"}'
 
-### Paso 2 — Configurar webhook
-1. En Twilio Console → **Messaging** → **Settings** → **WhatsApp sandbox settings**
-2. En **"When a message comes in"** poner:
+# Respuesta:
+# {"access_token": "eyJ...", "token_type": "bearer"}
 ```
-https://tu-agente.railway.app/whatsapp/webhook
+
+### 2. Consultar inventario
+```bash
+curl http://localhost:8000/productos?buscar=filtro&solo_disponibles=true \
+  -H "Authorization: Bearer eyJ..."
 ```
-3. Método: **HTTP POST**
 
-### Paso 3 — Probar
-Envía un WhatsApp al número de Twilio con el código que te dan.
-Escribe cualquier mensaje y el agente responderá.
+### 3. Registrar cliente
+```bash
+curl -X POST http://localhost:8000/clientes \
+  -H "Authorization: Bearer eyJ..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "nombre": "Pedro Castillo",
+    "empresa": "Transportes PC",
+    "telefono": "+52 55 9999 8888",
+    "ciudad": "Guadalajara"
+  }'
+```
 
----
-
-## 🌐 Integrar el Chat Web en tu Sitio
-
-Agrega este código HTML donde quieras el botón de chat:
-
-```html
-<!-- Widget de chat — pegar antes de </body> -->
-<script>
-(function() {
-  const btn = document.createElement('div');
-  btn.innerHTML = '🚛';
-  btn.style.cssText = `
-    position: fixed; bottom: 24px; right: 24px;
-    width: 60px; height: 60px; border-radius: 50%;
-    background: linear-gradient(135deg, #f97316, #ea580c);
-    display: flex; align-items: center; justify-content: center;
-    font-size: 28px; cursor: pointer; z-index: 9999;
-    box-shadow: 0 4px 20px rgba(249,115,22,0.4);
-    transition: transform 0.2s;
-  `;
-  btn.onmouseenter = () => btn.style.transform = 'scale(1.1)';
-  btn.onmouseleave = () => btn.style.transform = 'scale(1)';
-  
-  const iframe = document.createElement('iframe');
-  iframe.src = 'https://tu-agente.railway.app/chat/demo';
-  iframe.style.cssText = `
-    position: fixed; bottom: 96px; right: 24px;
-    width: 420px; height: 620px; border: none;
-    border-radius: 16px; z-index: 9998;
-    box-shadow: 0 25px 60px rgba(0,0,0,0.3);
-    display: none;
-  `;
-  
-  btn.onclick = () => {
-    iframe.style.display = iframe.style.display === 'none' ? 'block' : 'none';
-  };
-  
-  document.body.appendChild(btn);
-  document.body.appendChild(iframe);
-})();
-</script>
+### 4. Generar cotización
+```bash
+curl -X POST http://localhost:8000/cotizaciones \
+  -H "Authorization: Bearer eyJ..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "cliente_id": 1,
+    "generada_por": "vendedor",
+    "detalles": [
+      {"producto_id": 1, "cantidad": 3},
+      {"producto_id": 7, "cantidad": 10}
+    ]
+  }'
 ```
 
 ---
 
-## 🧠 Cómo Funciona la Memoria
+## 🤖 Integración con Agente de IA (Fase 2)
 
-Cada cliente tiene su propia sesión de memoria:
+El sistema ya está preparado. El agente necesitará:
+
+### Credenciales
+El agente usará el usuario `agente_ia` creado en `security.py`.
+Obtiene su token con `POST /auth/login` y lo renueva cada 24 horas.
+
+### Flujo típico del agente
 
 ```python
-# sesion_id es único por cliente
-# WhatsApp: "wa_+521234567890"
-# Web:      "web_abc123xyz"
+# Pseudocódigo de lo que hará el agente
 
-agente.responder(
-    mensaje   = "Necesito filtros de aceite",
-    sesion_id = "wa_+521234567890",
-    telefono  = "+521234567890"
-)
+# 1. Cliente escribe en WhatsApp: "Necesito filtros para mi Kenworth T680"
+# 2. Agente consulta inventario:
+GET /productos?buscar=filtro&marca=kenworth
+
+# 3. Encuentra productos disponibles, genera cotización:
+POST /cotizaciones
+{
+  "cliente_id": 42,
+  "generada_por": "agente_ia",
+  "detalles": [{"producto_id": 1, "cantidad": 2}]
+}
+
+# 4. Envía la cotización por WhatsApp al cliente
+# 5. Cliente acepta → agente convierte a venta:
+POST /cotizaciones/123/convertir-venta
+
+# 6. Registra la interacción:
+POST /registro_agente  (tabla preparada en la DB)
 ```
 
-La memoria guarda el historial de la conversación en RAM. En Fase 3, migrar a Redis para persistencia entre reinicios del servidor.
+### Endpoints más usados por el agente
 
----
-
-## 💡 Ejemplos de Conversación
-
-### Conversación 1 — Cliente frecuente
-```
-Cliente:  "Oye, necesito las balatas de siempre"
-Agente:   🔍 [busca cliente por teléfono]
-          📋 [carga historial]
-          "Hola Carlos! Veo que normalmente llevas las Balatas 4515 Fleetrite
-           para tu Freightliner. ¿Quieres las mismas?
-           Las tenemos disponibles a $618.79 MXN c/u."
-
-Cliente:  "Sí, dame 4"
-Agente:   📋 [genera cotización]
-          "Cotización #1245:
-           • Balata 4515 Fleetrite x4 — $2,475.16 MXN
-           Total: $2,475.16 MXN
-           ¿Confirmas el pedido?"
-
-Cliente:  "Sí, va"
-Agente:   ✅ [registra venta, descuenta stock]
-          "¡Listo! Venta #89 confirmada.
-           ¿Necesitas algo más?"
+```python
+ENDPOINTS_AGENTE = {
+    "buscar_producto":      "GET  /productos?buscar={query}",
+    "verificar_stock":      "GET  /productos/sku/{sku}",
+    "historial_cliente":    "GET  /clientes/{id}/historial",
+    "generar_cotizacion":   "POST /cotizaciones",
+    "confirmar_venta":      "POST /cotizaciones/{id}/convertir-venta",
+    "clientes_inactivos":   "GET  /analytics/clientes/sin-compras-recientes",
+    "productos_sugeridos":  "GET  /analytics/productos-juntos",
+}
 ```
 
-### Conversación 2 — Cliente nuevo
-```
-Cliente:  "Tienes filtros de aire para Kenworth T680?"
-Agente:   🔍 [busca por teléfono — no encontrado]
-          🔍 [busca en inventario "filtros aire kenworth"]
-          "Sí, tenemos disponibles:
-           • Filtro de aire Fleetguard — $1,200.00 MXN (12 en stock)
-           • Filtro aire Kenworth OEM  — $980.00 MXN (5 en stock)
-           ¿Cuál te interesa y qué cantidad necesitas?"
+### Variables de entorno que necesitará el agente en Fase 2
 
-Cliente:  "El Fleetguard, 2 piezas"
-Agente:   "Para generarte la cotización, ¿me das tu nombre?"
-
-Cliente:  "Pedro Ramírez, taller La Unión"
-Agente:   👤 [registra cliente nuevo]
-          📋 [genera cotización]
-          "Cotización #1246 para Pedro Ramírez:
-           • Filtro aire Fleetguard x2 — $2,400.00 MXN
-           ¿Confirmamos?"
+```bash
+OPENAI_API_KEY=sk-...
+TRACTOPARTES_API_URL=https://tu-proyecto.railway.app
+TRACTOPARTES_AGENTE_TOKEN=  # Se obtiene con login
+WHATSAPP_TOKEN=...
+WHATSAPP_PHONE_ID=...
 ```
 
 ---
 
-## 📊 Datos que Registra para Analytics
+## 📈 Queries de Analytics para Mercado Libre
 
-Cada interacción queda en la tabla `registro_agente`:
+Para decidir qué publicar en Mercado Libre:
 
-| Campo | Ejemplo |
-|-------|---------|
-| canal | "whatsapp" |
-| intencion | "consulta_inventario" |
-| accion_tomada | "cotizacion_generada:1245" |
-| mensaje_usuario | "Necesito filtros kenworth" |
-| tokens_usados | 423 |
+```bash
+# Top 10 productos más vendidos en los últimos 90 días
+GET /analytics/top-productos?dias=90&limite=10
 
-Esto alimenta los dashboards de:
-- Productos más consultados (demanda)
-- Tasa de conversión (consultas → ventas)
-- Horarios de mayor actividad
-- Publicaciones estratégicas en Mercado Libre
+# Productos que rotan más rápido (demanda alta, stock se agota pronto)
+GET /analytics/inventario/rotacion?dias=30
+
+# Productos frecuentemente comprados juntos (para crear kits)
+GET /analytics/productos-juntos?limite=20
+```
 
 ---
 
-## 💰 Costo Estimado de Operación
+## 🔒 Seguridad en Producción
 
-| Volumen | Costo OpenAI (GPT-4o-mini) |
-|---------|---------------------------|
-| 100 conversaciones/día | ~$3 USD/mes |
-| 500 conversaciones/día | ~$15 USD/mes |
-| 2,000 conversaciones/día | ~$60 USD/mes |
-
-GPT-4o-mini es 10x más barato que GPT-4 con calidad suficiente para ventas.
+- [ ] Cambiar todas las contraseñas del `.env`
+- [ ] Generar `SECRET_KEY` con `python -c "import secrets; print(secrets.token_hex(32))"`
+- [ ] Configurar `ALLOWED_ORIGINS` con tu dominio exacto (no `*`)
+- [ ] Activar SSL en Railway (automático con el dominio de Railway)
+- [ ] En Fase 2: migrar usuarios a tabla en base de datos con roles granulares
